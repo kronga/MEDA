@@ -1,0 +1,34 @@
+# Python and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Virtual environments and local configuration
+.venv/
+venv/
+.env
+.env.*
+.python-version.local
+.idea/
+.vscode/
+.DS_Store
+
+# Local agent settings and transient NFS files
+.claude/settings.local.json
+.nfs*
+
+# MEDA run artifacts. Keep only the placeholder directory in Git.
+/sessions/*
+!/sessions/.gitkeep
+/search/
+/checkpoint.json
+/results.json
+
+# Build artifacts
+build/
+dist/
+*.egg-info/

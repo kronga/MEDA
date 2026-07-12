@@ -1,0 +1,27 @@
+profiles:
+  claude:
+    description: Claude Code non-interactive profile.
+    command_template: "claude -p --model {model} --no-session-persistence --permission-mode acceptEdits --allowedTools {allowed_tools} --output-format stream-json --verbose"
+    cwd: "{repo_dir}"
+    prompt_delivery: stdin
+    timeout_seconds: 1800
+    required_env: []
+    output_mode: stream_json
+
+  codex:
+    description: Codex CLI non-interactive profile.
+    command_template: "codex exec -C {repo_dir} --sandbox workspace-write -"
+    cwd: "{repo_dir}"
+    prompt_delivery: stdin
+    timeout_seconds: 1800
+    required_env: []
+    output_mode: text
+
+  custom:
+    description: Edit this profile or add a new one for another non-interactive CLI agent.
+    command_template: "{custom_command}"
+    cwd: "{repo_dir}"
+    prompt_delivery: stdin
+    timeout_seconds: 1800
+    required_env: []
+    output_mode: text

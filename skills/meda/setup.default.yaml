@@ -1,0 +1,153 @@
+# ============================================================================
+# MEDA default configuration
+# Copied to SESSION_DIR/setup.yaml by the orchestrator (Step 0); user
+# overrides are applied on top.
+# ============================================================================
+
+# --- Run mode ---
+# constraint_only (default): no data needed. GA fitness = w_constr * constraint_score
+#                            + w_reg * regularization_reward. The Report agent
+#                            validates the discovered system by forward-simulating
+#                            it against the dynamical signatures in lit_review.md.
+# data_anchored:             requires data_file. GA fitness adds a w_data * data_score
+#                            term and the Explorer agent runs first.
+mode: constraint_only
+
+# --- Constraint weighting strategy ---
+# How the Formalizer assigns weights to constraints in problem.json.
+# Echoed to results.json for downstream agents to read.
+#   equi_weighted  — every constraint has weight 1.0 (simplest, default).
+#   tiered         — Formalizer assigns each constraint a `tier`:
+#                    "hard" → 3.0, "soft" → 1.0, "optional" → 0.3.
+#   per_constraint — Formalizer assigns each constraint an explicit `weight`.
+weighting_strategy: equi_weighted
+
+# Required: define each state variable in the ODE system
+variables:
+  - name: X
+    description: what this variable represents
+  # - name: Y
+  #   description: what this variable represents
+
+# Required for data_anchored mode: path to CSV data file, relative to this
+# setup.yaml. Ignored in constraint_only mode.
+data_file: ../../data/synthetic/your_data.csv
+
+# Required for data_anchored mode: name of the time column in the CSV.
+time_column: t
+
+# Used in constraint_only mode: synthetic time grid + initial condition for
+# forward simulation. y0 may be null (defaults to ones in the variables' order).
+simulation:
+  t_start: 0.0
+  t_end: 50.0
+  n_points: 200
+  y0: null     # e.g. [0.9, 0.1] for a 2-variable system
+
+# --- Data preparation ---
+# normalization: abs_max (default) scales each variable by max(|value|) so
+#   signed and unsigned trajectories both land in [-1, 1]. A degenerate
+#   variable (max(|·|) ≈ 0) raises an error rather than silently scaling by 1.
+# normalization: none passes the data through unchanged — use when the data
+#   is already pre-scaled or has dynamic ranges so different that polynomial
+#   coefficients in normalized units would be uninterpretable.
+# Ignored in constraint_only mode.
+normalization: abs_max
+
+# --- GA configuration ---
+poly_max_degree: 2       # max polynomial degree for equation terms. The Formalizer
+                         # may override this in problem.json when the canonical model's
+                         # degree is higher (e.g. a cubic Allee model needs degree 3).
+exclude_terms: ["1"]     # term strings excluded from every equation's candidate pool.
+                         # "1" (constant) acts as background immigration and masks missing
+                         # logistic terms while satisfying monotonicity constraints numerically.
+population_size: 200     # number of candidate solutions per generation
+generations: 100         # total GA generations to run
+mutation_rate: 0.05      # probability of mutating a coefficient per term
+crossover_rate: 0.6      # probability of crossover between two parents
+
+# --- Fitness weights ---
+# In constraint_only mode (default) the data term is dropped from fitness;
+# weight_data is ignored. The remaining two weights control the balance
+# between constraint satisfaction and sparsity. Bumping weight_regularization
+# above its data_anchored value (0.03 → 0.3) is intentional: with the data
+# term gone, regularization carries the entire load of pushing toward sparse
+# models. main.py warns if it stays below 0.1 in constraint_only mode.
+weight_constraints: 0.7
+weight_data: 0.5              # used only in data_anchored mode
+weight_regularization: 0.3
+weight_data_r2: 0.5           # within-data-score weight on R² (data_anchored only)
+weight_data_rmse: 0.5         # within-data-score weight on normalized RMSE
+
+# --- Biological guardrails ---
+# Hard constraints are constraints whose violation makes a candidate
+# biologically invalid. A model with any hard constraint below this score is
+# effectively gated out of selection.
+hard_constraint_min_score: 0.8
+
+# Minimum score for sum_conserved / sum_rate_conserved constraints.
+# Stricter than hard_constraint_min_score because conservation laws must hold
+# exactly; soft dynamical gains cannot compensate for mass leaking into or
+# out of a closed population.
+conservation_min_score: 0.95
+
+# Sparsity reward is zero below this overall constraint score. In
+# data_anchored mode, sparsity is also gated by regularization.data_floor.
+regularization_min_constraint_score: 0.8
+
+# Minimum constraint_score for a HoF candidate to appear in top_candidates.
+# All top_candidates also require hard_pass=True, so this floor controls
+# how far soft-constraint failures are tolerated in the comparison set.
+candidate_soft_floor: 0.7
+
+# Protected seed core terms may be dropped only when constraint satisfaction
+# improves by at least this amount.
+constraint_improvement_to_drop_core: 0.05
+
+# --- Regularization (sparse-fitting via term counting) ---
+# kind: l0 | l1 | l2 | elastic | smoothed_l0
+#   l0 (default and recommended): count of nonzero terms. Directly minimizes
+#       equation length — the form of sparsity most useful for biological
+#       interpretation.
+#   l1 / l2 / elastic / smoothed_l0: see regularization.py docstring.
+# scale: penalty reference magnitude — a system with penalty == scale gets
+#        reward 0.5. Lower scale ⇒ stronger sparsity pressure.
+# couple_to_data: if true, regularization reward is gated by the fit signal
+#        (data_score in data_anchored mode, constraint_score in constraint_only
+#        mode) so the all-zeros system can't win on sparsity alone.
+regularization:
+  kind: l0
+  scale: null       # null → default per kind (l0=3.0, l1/l2/elastic=5.0, smoothed_l0=3.0)
+  alpha: 0.5        # for elastic
+  eps: 0.05         # for smoothed_l0
+  couple_to_data: true
+  data_floor: 0.3
+
+# --- Run settings ---
+checkpoint_file: search/checkpoint.json  # path relative to SESSION_DIR
+checkpoint_every: 20     # save GA checkpoint every N generations
+max_sources: 4           # max literature sources the Literature agent may cite
+n_workers: 10            # parallel workers for fitness evaluation (1 = sequential)
+royalty_fraction: 0.05   # hall of fame: fraction of population kept across generations
+
+# --- Optional features ---
+use_sindy: false         # if true, run SINDy derivative screening during
+                         # exploration and use it as a candidate seed source.
+                         # Ignored in constraint_only mode (SINDy needs data).
+
+# --- Tuning (advanced) ---
+# Knobs that were previously hard-coded inside the scripts. Leaving this block
+# out keeps the long-standing defaults; set any subset to override.
+# tuning:
+#   convergence_tail_fraction: 0.2        # `value converges_to` tail window
+#   sensitivity_min_relative: 1.0e-3      # increases_with / decreases_with floor
+#   sensitivity_min_scale: 1.0e-3
+#   oscillation_min_peaks_default: 2      # default for `oscillates` when target absent
+#   outlier_std_threshold: 5.0            # explore_baseline outlier flag
+#   sindy_smoothing_window: 7             # Savitzky–Golay window length
+#   sindy_conservation_tolerance: 0.02    # detect_conserved_sum relative tol
+#   adaptive_weight_bounds: [0.1, 5.0]    # ga.adapt_constraint_weights range
+#   term_presence_min_magnitude: 1.0e-3   # minimum |coefficient| for a term to satisfy a
+#                                          # `subject: term` sign constraint. In abs_max-
+#                                          # normalized space, coefficients below this floor
+#                                          # are functionally absent and earn no credit.
