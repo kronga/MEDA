@@ -7,7 +7,7 @@ data, and a genetic symbolic-regression search. A Streamlit interface
 configures runs, shows live progress, and collects every result in a
 self-contained session directory.
 
-![MEDA system architecture](docs/system-architecture.png)
+[![MEDA pipeline schematic](docs/pipeline-schematic.png)](docs/Pipeline_Schematic.html)
 
 ## What MEDA does
 
