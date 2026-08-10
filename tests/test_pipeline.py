@@ -131,6 +131,23 @@ class TestEndToEndPipeline(unittest.TestCase):
             self.assertIn("dH/dt", results["best_equations"])
             self.assertIn("dP/dt", results["best_equations"])
 
+            # The runner's Step 3 artifact (symbolic_regression.md) is part of
+            # the session contract: report.md and recapper.md read it, and the
+            # manifest lists it. The GA script stage must produce it alongside
+            # results.json or the audit trail silently loses the narrative.
+            summary_path = os.path.join(os.path.dirname(results_path),
+                                        "symbolic_regression.md")
+            self.assertTrue(os.path.exists(summary_path),
+                            msg=f"symbolic_regression.md missing\nSTDOUT:\n{cp.stdout}")
+            with open(summary_path) as f:
+                summary = f.read()
+            for section in ("## Mode", "## Families tested", "## Seeds tested",
+                            "## Best equation", "## Fitness"):
+                self.assertIn(section, summary,
+                              msg=f"summary missing section {section!r}")
+            self.assertIn("dH/dt", summary)
+            self.assertIn("Selection reason", summary)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
