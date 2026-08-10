@@ -32,6 +32,7 @@ import argparse
 from copy import deepcopy
 import json
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -1653,6 +1654,134 @@ def _run_single_search(ctx) -> dict:
     }
 
 
+def _session_dir_from_output(output: str) -> Path:
+    """Return the session directory implied by the results output path.
+
+    The pipeline writes results to ``SESSION_DIR/search/results.json``, so the
+    session root is two levels up. Direct CLI use with an arbitrary ``--output``
+    falls back to the output's own directory.
+    """
+    out = Path(output)
+    if out.parent.name == "search":
+        return out.parent.parent
+    return out.parent
+
+
+def write_symbolic_regression_summary(
+    session_dir: Path,
+    ctx: dict,
+    run: dict,
+    selected_family,
+    selection_reason: str,
+    seed_feasibility: list,
+) -> Path:
+    """Write the human-readable symbolic-regression summary (Step 4 artifact).
+
+    The agent contracts (runner.md Step 3, report.md, recapper.md) and the
+    session manifest all expect ``symbolic_regression.md`` at the session root,
+    but the script stage never produced it: downstream agents could not cite
+    relaxations or run details, and the artifact map promised a file that did
+    not exist. This renders the same information the runner agent was
+    contracted to write, straight from the search results, so the audit trail
+    is complete without an extra agent call.
+    """
+    mode = ctx["mode"]
+    lines = [
+        "# Symbolic regression summary",
+        "",
+        "## Mode",
+        f"`{mode}`."
+        + (" Time-series data used for scoring."
+           if mode == "data_anchored"
+           else " No data; constraint satisfaction and sparsity only."),
+        "",
+        "## Families tested",
+    ]
+
+    families = ctx["model_families"] or []
+    if families:
+        plural = "family" if len(families) == 1 else "families"
+        lines.append(f"{len(families)} model {plural} tested:")
+        for fam in families:
+            lines.append(f"- `{fam.id}` - {fam.description}")
+    else:
+        lines.append("No model families recorded; all seeds treated as one group.")
+    lines.append(f"- Selected family: `{selected_family.id}`")
+    lines.append(f"- Selection reason: {selection_reason}")
+    lines.append("")
+
+    lines.append("## Seeds tested")
+    baselines = run.get("seed_baseline_scores") or []
+    seeds = run.get("seeds") or []
+    if baselines:
+        lines.append("Baseline fitness before evolution:")
+        for entry in baselines:
+            idx = entry["seed_index"]
+            eq = seeds[idx] if idx < len(seeds) else {}
+            terms = "; ".join(f"{k}: {len(v)} terms" for k, v in eq.items())
+            lines.append(
+                f"- Seed {idx}: fitness {entry['fitness']:.4f}, "
+                f"constraint {entry['constraint_score']:.4f}, "
+                f"hard_pass {entry['hard_pass']}, "
+                f"regularization {entry['regularization_reward']:.4f} "
+                f"({terms})"
+            )
+        best = max(baselines, key=lambda e: e["fitness"])
+        lines.append(
+            f"Strongest baseline: seed {best['seed_index']} "
+            f"(fitness {best['fitness']:.4f})."
+        )
+    else:
+        lines.append("No seeds; search ran from random initialization.")
+    if seed_feasibility:
+        lines.append("Family-level feasibility:")
+        for fam in seed_feasibility:
+            n_seeds = len(fam.get("seed_scores") or [])
+            lines.append(
+                f"- `{fam['family_id']}`: "
+                f"{fam['hard_pass_count']}/{n_seeds or 0} seeds pass hard constraints"
+            )
+    lines.append("")
+
+    lines.append("## Best equation")
+    best_sys = run.get("best_sys") or {}
+    for key in sorted(best_sys):
+        eq = best_sys[key]
+        if eq:
+            terms = " ".join(
+                f"{'+' if c >= 0 else '-'} {abs(c):.4f}*{t}"
+                for t, c in sorted(eq.items(), key=lambda kv: -abs(kv[1]))
+            )
+        else:
+            terms = "0"
+        lines.append(f"{key} = {terms}")
+    lines.append("")
+
+    lines.append("## Fitness")
+    det = run.get("best_det")
+    if det is not None:
+        lines.append(f"- best_fitness: {det['fitness']:.4f}")
+        lines.append(f"- constraint_score: {det['constraint_score']:.4f}")
+        lines.append(f"- hard_constraint_score: {det['hard_constraint_score']:.4f}")
+        lines.append(f"- hard_pass: {det['hard_pass']}")
+        lines.append(f"- regularization_reward: {det['regularization_reward']:.4f}")
+        if mode == "data_anchored":
+            lines.append(f"- data_score: {det['data_score']:.4f}")
+            lines.append(f"- rmse: {det['rmse']:.4f}")
+        dropped = list(det.get("dropped_core_terms") or [])
+        if dropped:
+            lines.append("")
+            lines.append("## Relaxations")
+            lines.append("Protected seed core terms dropped during the search:")
+            for term in dropped:
+                lines.append(f"- {term}")
+    lines.append("")
+
+    path = session_dir / "symbolic_regression.md"
+    path.write_text("\n".join(lines))
+    return path
+
+
 def main():
     ap = argparse.ArgumentParser(description="ODE Discovery via GA")
     ap.add_argument("--mode", choices=["data_anchored", "constraint_only"],
@@ -1742,6 +1871,16 @@ def main():
         top_candidates=run.get("top_candidates"),
         poly_max_degree=ctx["poly_max_degree"],
     )
+
+    summary_path = write_symbolic_regression_summary(
+        _session_dir_from_output(args.output),
+        ctx,
+        run,
+        selected_family,
+        selection_reason,
+        seed_feasibility,
+    )
+    print(f"Wrote {summary_path}")
 
 
 if __name__ == "__main__":
